@@ -41,7 +41,7 @@ agent-slowdown guard --test "ls src"    # prints "allow" and exits 0
 agent-slowdown                          # read-only report
 ```
 Report exit codes (the worst code of all sections wins): `0` nothing found, `1` found something, `2` process list unreadable, `3` config file unreadable.
-From a clone, the test suite: `PYTHONPATH=src python -m unittest discover -s tests -t .` (73 tests, OK, 5 skipped on Windows). In Windows PowerShell: `$env:PYTHONPATH='src'; python -m unittest discover -s tests -t .`.
+From a clone, the test suite: `PYTHONPATH=src python -m unittest discover -s tests -t .` (92 tests, OK; some are skipped on Windows). In Windows PowerShell: `$env:PYTHONPATH='src'; python -m unittest discover -s tests -t .`.
 
 ### Uninstall / rollback
 ```bash
