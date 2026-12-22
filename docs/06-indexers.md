@@ -6,6 +6,8 @@ Agents create and rewrite huge numbers of small files: session logs, worktrees, 
 agent-slowdown exclusions    # prints the steps, changes nothing
 ```
 
+Run it from the project root. It checks for `_scratch`, `node_modules` and `.venv` directly in the current directory. On macOS it flags visible folders outside dot and `.noindex` directories. On Windows it includes dot folders and prints a read-only PowerShell command to check Defender status. These hints use folder names. They cannot tell whether a particular file is being scanned.
+
 ## Spotlight: what we tested
 
 macOS 26 (Darwin 25.3). We made four folders, each with one file holding a unique word, then searched for that word with `mdfind`.

@@ -333,6 +333,39 @@ class MemLimit(unittest.TestCase):
 
 
 class Exclusions(unittest.TestCase):
+    def test_spotlight_warns_only_for_visible_project_caches(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in ("_scratch", "node_modules", ".venv"):
+                (root / name).mkdir()
+            (root / "_scratch" / ".metadata_never_index").touch()
+            text = "\n".join(exclusions.indexer_warnings(root, "darwin"))
+            self.assertIn("_scratch", text)
+            self.assertIn("node_modules", text)
+            self.assertIn(".metadata_never_index", text)
+            self.assertNotIn(".venv", text)
+            self.assertEqual(exclusions.indexer_warnings(root, "linux"), [])
+
+    def test_dot_and_noindex_ancestors_and_files_are_quiet(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "node_modules").touch()
+            self.assertEqual(exclusions.indexer_warnings(root, "darwin"), [])
+            for parent in (".hidden", "work.noindex"):
+                project = root / parent / "repo"
+                (project / "_scratch").mkdir(parents=True)
+                self.assertEqual(exclusions.indexer_warnings(project, "darwin"), [])
+
+    def test_defender_check_is_read_only_and_includes_dot_folders(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.assertEqual(exclusions.indexer_warnings(root, "win32"), [])
+            (root / ".venv").mkdir()
+            text = "\n".join(exclusions.indexer_warnings(root, "win32"))
+            self.assertIn(".venv", text)
+            self.assertIn("Get-MpComputerStatus", text)
+            self.assertNotIn("Add-MpPreference", text)
+
     def test_lists_only_existing_folders_and_warns(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
