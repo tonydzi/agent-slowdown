@@ -40,8 +40,8 @@ agent-slowdown guard --test "find /"    # prints "BLOCK: ..." and exits 2
 agent-slowdown guard --test "ls src"    # prints "allow" and exits 0
 agent-slowdown                          # read-only report
 ```
-Report exit codes (the worst code of all sections wins): `0` nothing found, `1` found something, `2` process list unreadable, `3` config file unreadable.
-From a clone, the test suite: `PYTHONPATH=src python -m unittest discover -s tests -t .` (92 tests, OK; some are skipped on Windows). In Windows PowerShell: `$env:PYTHONPATH='src'; python -m unittest discover -s tests -t .`.
+Report exit codes (the worst code of all sections wins): `0` nothing found, `1` found something, `2` process list unreadable, `3` config file unreadable. The code can still be `0` or `1` when only some config files are unreadable, so also look for `unreadable:` lines in the report.
+From a clone, the test suite: `PYTHONPATH=src python -m unittest discover -s tests -t .` (99 tests, OK; some are skipped on Windows). In Windows PowerShell: `$env:PYTHONPATH='src'; python -m unittest discover -s tests -t .`.
 
 ### Uninstall / rollback
 ```bash
@@ -52,7 +52,7 @@ Also remove the guard hook entry from `~/.claude/settings.json` if you added it.
 ### Rules for the agent
 - Never pass `--kill` without showing the orphan list to the human and getting a yes.
 - Never add Defender exclusions or edit an MCP config on your own.
-- Report what the tool printed. Do not call a machine clean if an exit code was 2 or 3.
+- Report what the tool printed. Do not call a machine clean if an exit code was 2 or 3, or if the report has an `unreadable:` line.
 - Nothing here needs secrets. Do not send the output anywhere outside the conversation.
 
 ## Details
@@ -124,7 +124,7 @@ Paste the result into `~/.claude/settings.json`. Blocked commands exit 2, and th
 - It has no idea how many agents your machine can take. Nobody has a good number; our rough figure is 1 to 1.5 GB per active session with all its helpers.
 - Windows process reading runs in CI, but we have used `orphans --kill` on macOS and Linux test processes only.
 
-Exit codes: `0` nothing found, `1` found something, `2` could not read the process list, `3` a config file could not be read. A check that could not look says so; it never reports clean.
+Exit codes: `0` nothing found, `1` found something, `2` could not read the process list, `3` a config file could not be read. A check that could not look says so in its output. The code alone is not enough: if only some config files are unreadable, it can still be `0` or `1`, and the report lists those files as `unreadable`.
 
 ## Who made this
 
