@@ -47,6 +47,9 @@ SNAPSHOT_BORN_RE = re.compile(r"snapshot-\w+-(\d{13})-")
 AGENT_SCRATCH_RE = re.compile(r"/tmp/claude-[\d]+/")
 CLAUDE_PID_RE = re.compile(r"(?:^|\s)CLAUDE_PID=(\d+)")
 _SKIP_NAMES = {"launchd", "init", "systemd", "kernel_task"}
+# Windows ConPTY: NodeService spawns a shell and a sibling conhost.exe --headless.
+_CONHOST_SHELLS = {"powershell", "pwsh", "cmd"}
+_CONHOST_PAIR_S = 10
 _UNSET = object()
 
 
@@ -239,6 +242,46 @@ def find(snapshot: List[procs.Proc], **kw) -> Tuple[List[procs.Proc], int]:
 def zombies(snapshot: List[procs.Proc]) -> List[procs.Proc]:
     """State Z. They hold no memory and cannot be killed; only the parent can reap them."""
     return [p for p in snapshot if p.stat.startswith("Z")]
+
+
+def _exe_name(proc: procs.Proc) -> str:
+    """Lower-case program name from Name/exe or the first command-line token."""
+    token = proc.exe or (proc.cmd.split() or [""])[0]
+    return re.sub(r"\.exe$", "", procs._base(token.strip("\"'")), flags=re.I).lower()
+
+
+def leaked_conhosts(snapshot: List[procs.Proc], min_age_s: int = DEFAULT_MIN_AGE_S,
+                    pair_window_s: float = _CONHOST_PAIR_S) -> List[procs.Proc]:
+    """Windows ConPTY leak: conhost.exe --headless whose sibling shell has exited.
+
+    NodeService starts each shell with a conhost sibling for its pseudoconsole. Killing
+    the shell tree leaves the conhost alive under the same living parent, so
+    parent_is_dead cannot see it. Pair by start time within one NodeService group;
+    report only, because this pairing is a heuristic and nothing here may be stopped.
+    """
+    by_pid = {p.pid: p for p in snapshot}
+    groups: Dict[int, Tuple[List[procs.Proc], List[procs.Proc]]] = {}
+    for proc in snapshot:
+        parent = by_pid.get(proc.ppid)
+        if parent is None or "nodeservice" not in parent.cmd.lower():
+            continue
+        name = _exe_name(proc)
+        if name == "conhost" and "--headless" in proc.cmd.lower():
+            groups.setdefault(parent.pid, ([], []))[0].append(proc)
+        elif name in _CONHOST_SHELLS and not proc.stat.startswith("Z"):
+            groups.setdefault(parent.pid, ([], []))[1].append(proc)
+    leaked = []
+    for conhosts, shells in groups.values():
+        paired: Set[int] = set()
+        for conhost in sorted(conhosts, key=lambda p: p.age_s):
+            match = next((s for s in sorted(shells, key=lambda p: p.age_s)
+                          if s.pid not in paired and abs(s.age_s - conhost.age_s) <= pair_window_s), None)
+            if match is None:
+                if conhost.age_s >= min_age_s:
+                    leaked.append(conhost)
+            else:
+                paired.add(match.pid)
+    return sorted(leaked, key=lambda p: -p.rss_mb)
 
 
 def _still_same(proc: procs.Proc) -> bool:

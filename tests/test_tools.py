@@ -1,4 +1,6 @@
 """Fake snapshots and fake homes, so these behave the same on every OS."""
+import contextlib
+import io
 import json
 import os
 import signal
@@ -273,6 +275,59 @@ class Orphans(unittest.TestCase):
 
     def test_zombies(self):
         self.assertEqual(len(orphans.zombies([proc(stat="Z+"), proc(stat="S")])), 1)
+
+    def windows_conptys(self, leaked=True):
+        """One NodeService parent, two live shell+conhost pairs, two conhosts with no shell."""
+        rows = [proc(pid=10, ppid=2, age_s=20000, cmd=r"C:\apps\Cursor\resources\app\NodeService.exe")]
+        for con_pid, shell_pid, born, shell in (
+                (20, 21, 7200, "powershell.exe"), (30, 31, 5000, "pwsh.exe")):
+            rows.append(proc(pid=shell_pid, ppid=10, age_s=born - 2, rss_mb=60, exe=shell,
+                             cmd=r"C:\Windows\System32\WindowsPowerShell\v1.0\%s -NoLogo" % shell))
+            rows.append(proc(pid=con_pid, ppid=10, age_s=born, rss_mb=25, exe="conhost.exe",
+                             cmd=r'"C:\Windows\System32\conhost.exe" --headless 0x123'))
+        if leaked:
+            rows.append(proc(pid=40, ppid=10, age_s=7200, rss_mb=30, exe="conhost.exe",
+                             cmd=r'"C:\Windows\System32\conhost.exe" --headless 0x456'))
+            rows.append(proc(pid=50, ppid=10, age_s=5000, rss_mb=40, exe="conhost.exe",
+                             cmd=r'"C:\Windows\System32\conhost.exe" --headless 0x789'))
+        return rows
+
+    def test_leaked_conhosts_pair_with_live_shells(self):
+        rows = self.windows_conptys()
+        leaked = orphans.leaked_conhosts(rows)
+        self.assertEqual([p.pid for p in leaked], [50, 40])
+        self.assertEqual(sum(p.rss_mb for p in leaked), 70)
+        self.assertEqual(orphans.leaked_conhosts(self.windows_conptys(leaked=False)), [])
+        # Young conhosts, non-headless conhosts and other parents are not reported.
+        extra = [proc(pid=60, ppid=10, age_s=60, rss_mb=10, exe="conhost.exe",
+                      cmd="conhost.exe --headless"),
+                 proc(pid=61, ppid=10, age_s=7200, rss_mb=10, exe="conhost.exe",
+                      cmd="conhost.exe"),
+                 proc(pid=62, ppid=2, age_s=7200, rss_mb=10, exe="conhost.exe",
+                      cmd="conhost.exe --headless")]
+        self.assertEqual([p.pid for p in orphans.leaked_conhosts(rows + extra)], [50, 40])
+
+    def test_cli_reports_leaked_conhosts_without_killing(self):
+        rows = self.windows_conptys()
+        with mock.patch.object(cli.procs, "snapshot", return_value=rows), \
+                mock.patch.object(cli.orphans, "read_allow", return_value=[]), \
+                mock.patch.object(cli.orphans, "stop") as stop, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["orphans", "--kill"]), 0)
+            stop.assert_not_called()
+        self.assertIn("2, 70 MB", out.getvalue())
+        with mock.patch.object(cli.procs, "snapshot", return_value=rows), \
+                mock.patch.object(cli.orphans, "read_allow", return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["orphans", "--json"]), 0)
+        data = json.loads(out.getvalue())
+        self.assertEqual((data["leaked_conhosts"], data["leaked_conhost_rss_mb"]), (2, 70))
+        self.assertEqual(data["orphans"], [])
+        with mock.patch.object(cli.procs, "snapshot", return_value=self.windows_conptys(leaked=False)), \
+                mock.patch.object(cli.orphans, "read_allow", return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["orphans"]), 0)
+        self.assertIn("0, 0 MB", out.getvalue())
 
 
 @unittest.skipIf(os.name == "nt", "POSIX signals")

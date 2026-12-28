@@ -92,10 +92,13 @@ def cmd_orphans(args) -> int:
         return 2
     found, services, doubts = result["stop"], result["services"], result["doubt"]
     dead = orphans.zombies(live)
+    leaked = orphans.leaked_conhosts(live, min_age_s=args.min_age * 60)
+    leaked_mb = sum(p.rss_mb for p in leaked)
     if args.json:
         print(json.dumps({"orphans": [p.to_dict() for p in found], "skipped_services": services,
                           "doubts": [dict(p.to_dict(), why=why) for p, why in doubts],
-                          "zombies": len(dead)}, indent=1))
+                          "zombies": len(dead), "leaked_conhosts": len(leaked),
+                          "leaked_conhost_rss_mb": leaked_mb}, indent=1))
         return 1 if found else 0
     print("Orphaned agent helpers (parent gone, older than %d min): %d, %s" % (
         args.min_age, len(found), _mb(sum(p.rss_mb for p in found))))
@@ -110,6 +113,8 @@ def cmd_orphans(args) -> int:
             print("  %d  %s  %s" % (proc.pid, why, proc.cmd[:60]))
     if dead:
         print("Zombies (state Z, hold no memory, only their parent can clear them): %d" % len(dead))
+    print("Leaked ConPTY hosts (conhost.exe --headless without a live shell, not stopped by --kill): %d, %s" % (
+        len(leaked), _mb(leaked_mb)))
     if not found:
         return 0
     if not args.kill:
